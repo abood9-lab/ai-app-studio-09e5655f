@@ -28,3 +28,13 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Billing and plan limits
+- `src/lib/plans.ts` is the only place plan prices, daily limits and the receiving wallet are defined; UI and server both read it. Why: one source keeps what is shown and what is enforced identical.
+- Limits are enforced on the server only, through `consumeUsage` in `src/lib/billing.server.ts` (atomic `consume_usage` database function, service role only). Every new AI call or build entry point must call it before doing the work. Why: client checks can be bypassed.
+- A plan is switched on only by `confirmPayment` after `checkPayment` (`src/lib/solana-verify.ts`) verifies the transfer on Solana, including the one-time reference. Never trust a client-reported payment. Why: payments are irreversible and public.
+- `subscriptions`, `usage_daily` and `payments` are read-only to signed-in users (own rows) and written only with the service role.
+
+## Multi-agent view
+- While a Multi-Agent run is active, `src/components/swarm/SwarmAgentView.tsx` replaces the workbench panel and hands back to the Code tab when the run ends. Why: the user watches the team work, then sees the result.
+- HUD colors are the fixed-dark `--swarm-*` tokens in `src/styles.css`. Why: the HUD stays dark in both themes.
