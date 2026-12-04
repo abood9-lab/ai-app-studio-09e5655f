@@ -34,6 +34,9 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   kind?: ExecutionMode;
+  attachments?: import("@/lib/chat-features").ChatAttachment[];
+  search?: import("@/lib/chat-features").SearchActivity;
+  sources?: import("@/lib/chat-features").WebSource[];
   /** Which multi-agent team member wrote this message. */
   agent?: "architect" | "coder" | "devops" | "reviewer" | "supervisor";
 }
@@ -47,6 +50,8 @@ export interface ChatSession {
   messages: ChatMessage[];
   created_at: string;
   updated_at: string;
+  pinned?: boolean;
+  folder?: string | null;
   cover_url?: string;
   job_title?: string;
   location?: string;

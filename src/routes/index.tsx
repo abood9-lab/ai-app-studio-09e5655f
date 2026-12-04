@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import type { ExecutionMode, ProviderId } from "@/lib/types";
-import { getAppPlatform, PLATFORM_IDEAS, type AppPlatform } from "@/lib/app-platforms";
+import { getAppPlatform, type AppPlatform } from "@/lib/app-platforms";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ModelSelector } from "@/components/ModelSelector";
 import { AuthModal } from "@/components/AuthModal";
@@ -304,18 +304,6 @@ function Index() {
             </div>
           </form>
 
-          <div className="mx-auto mt-5 flex max-w-2xl flex-wrap justify-center gap-2">
-            {PLATFORM_IDEAS[appPlatform].map((idea) => (
-              <button
-                key={idea}
-                type="button"
-                onClick={() => setPrompt(idea)}
-                className="prompt-chip"
-              >
-                <Sparkles className="size-3 text-primary" /> {idea}
-              </button>
-            ))}
-          </div>
         </div>
 
         <div

@@ -18,9 +18,11 @@ export type Database = {
         Row: {
           created_at: string
           description: string
+          folder: string | null
           id: string
           messages: NonNullable<Json>
           model: string
+          pinned: boolean
           provider: string
           updated_at: string
           url_id: string
@@ -30,9 +32,11 @@ export type Database = {
         Insert: {
           created_at?: string
           description?: string
+          folder?: string | null
           id: string
           messages?: NonNullable<Json>
           model?: string
+          pinned?: boolean
           provider?: string
           updated_at?: string
           url_id: string
@@ -41,9 +45,11 @@ export type Database = {
         Update: {
           created_at?: string
           description?: string
+          folder?: string | null
           id?: string
           messages?: NonNullable<Json>
           model?: string
+          pinned?: boolean
           provider?: string
           updated_at?: string
           url_id?: string
