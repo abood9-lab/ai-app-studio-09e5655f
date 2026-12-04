@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { Code2, Pause, Play, Send, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { SwarmView } from "@/components/multi-agent/SwarmHud";
+import type { SwarmView } from "@/components/swarm/swarm-types";
 import { AgentAvatar, type AvatarMood } from "./AgentAvatar";
 import { SwarmTimeline, TIMELINE_ICONS, type StepState, type TimelineStep } from "./SwarmTimeline";
 import { SwarmChecklistCard } from "./SwarmChecklistCard";

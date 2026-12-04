@@ -53,7 +53,7 @@ import { inferAppPlatform, PLATFORM_IDEAS, type AppPlatform } from "@/lib/app-pl
 import { BrandLogo } from "@/components/BrandLogo";
 import { ModelSelector } from "@/components/ModelSelector";
 import { ModeSelector } from "@/components/ModeSelector";
-import { SwarmHud, type SwarmView, type SwarmCommandLog } from "@/components/multi-agent/SwarmHud";
+import type { SwarmView, SwarmCommandLog } from "@/components/swarm/swarm-types";
 import {
   SWARM_MAX_FIX_ATTEMPTS,
   SWARM_MAX_ROUNDS,
@@ -1537,34 +1537,6 @@ export function ChatWorkspace({
                   onSubmit={submitAnswers}
                 />
               )}
-              {swarmView && (mode === "swarm" || streaming) && (
-                <div className="mb-2">
-                  <SwarmHud
-                    view={swarmView}
-                    autopilot={swarmAutopilot}
-                    onAutopilot={setSwarmAutopilot}
-                    onPause={() => {
-                      isPausedRef.current = true;
-                      setSwarmView((view) => (view ? { ...view, paused: true } : view));
-                    }}
-                    onResume={() => {
-                      isPausedRef.current = false;
-                      setSwarmView((view) => (view ? { ...view, paused: false } : view));
-                    }}
-                    onStop={() => {
-                      swarmStopRef.current = true;
-                      isPausedRef.current = false;
-                      abortRef.current?.abort();
-                      approveRef.current?.();
-                    }}
-                    onApprove={() => approveRef.current?.()}
-                    onIntervene={(note) => {
-                      userInterventionText.current = note;
-                      toast.success("Note will be sent to the next agent");
-                    }}
-                  />
-                </div>
-              )}
               {agentStep > 0 && (
                 <div
                   role="status"
@@ -1671,12 +1643,21 @@ export function ChatWorkspace({
                       mode={mode}
                       onSelect={(next) => {
                         setMode(next);
+                        if (next !== "swarm") {
+                          setSwarmPanel(false);
+                          if (swarmRunning) {
+                            swarmStopRef.current = true;
+                            isPausedRef.current = false;
+                            abortRef.current?.abort();
+                            approveRef.current?.();
+                          }
+                        }
                         if (next === "design") {
                           setWorkbenchOpen(true);
                           setTab("preview");
                         }
                       }}
-                      disabled={busy}
+                      disabled={busy && !swarmRunning}
                     />
                     <PlatformSelector
                       platform={appPlatform}

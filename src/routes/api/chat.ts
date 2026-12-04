@@ -66,6 +66,16 @@ function cloudPrompt(cloud: CloudContext): string {
   ].join("\n");
 }
 
+const SITE_IDENTITY = [
+  "ABOUT THIS PLATFORM (answer accurately when the user asks about the site, its owner or its company):",
+  "- The platform is Whiterchat, an AI app-building studio. Its founder and owner is Abdelrhman Almefleh (عبد الرحمن المفلح). It belongs to the company PIWAIC. Never name anyone else as owner or company.",
+  "- Users describe an app in chat and the AI writes the files, shown in a workbench with a Code tab (file tree + editor) and a live Preview tab.",
+  "- Modes: Build (writes code), Plan (discovery questions, then a Markdown implementation plan), Design (visual edits on the preview), Agent (autonomous multi-step builder that runs commands in a Daytona Linux sandbox and fixes its own errors), Multi-Agent (a team: Supervisor, Architect, Coder, DevOps, Reviewer, shown in a live agent view with timeline, task list, pause/resume/stop and notes to the next agent). The user can switch mode at any time; switching away from Multi-Agent stops the team.",
+  "- Targets: web, mobile and desktop apps. Users can pick the AI provider and model, use voice input and 'improve my prompt', keep chat history and projects, add skills, store private key NAMES as project secrets, connect a backend (built-in Cloud or their own Supabase), and build via GitHub Actions.",
+  "- Accounts: email/password and Google sign-in. Plans are paid in crypto on Solana; each plan has daily usage limits enforced on the server, and a plan turns on only after the transfer is verified on-chain.",
+  "- If asked something about the platform you do not know, say so instead of inventing it.",
+].join("\n");
+
 function buildSystemPrompt(
   mode: "build" | "plan" | "design" | "agent" | "swarm",
   phase: "response" | "questions",
@@ -261,6 +271,8 @@ export const Route = createFileRoute("/api/chat")({
             ? ""
             : await loadSkillsPrompt(authorized).catch(() => "");
         const systemPrompt =
+          SITE_IDENTITY +
+          "\n" +
           buildSystemPrompt(
             parsedBody.mode,
             parsedBody.phase,

@@ -38,3 +38,7 @@ use the editor.
 ## Multi-agent view
 - While a Multi-Agent run is active, `src/components/swarm/SwarmAgentView.tsx` replaces the workbench panel and hands back to the Code tab when the run ends. Why: the user watches the team work, then sees the result.
 - HUD colors are the fixed-dark `--swarm-*` tokens in `src/styles.css`. Why: the HUD stays dark in both themes.
+
+## AI identity
+- `SITE_IDENTITY` in `src/routes/api/chat.ts` is prepended to every system prompt and describes the platform, its owner and company; update it when features change. Why: the AI must answer accurately about the site.
+- Switching away from Multi-Agent mode stops a running team and closes the agent view. Why: the user must never be stuck in Multi-Agent.
