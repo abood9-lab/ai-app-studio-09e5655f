@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { ChatAttachment } from "@/lib/chat-features";
-export function ChatImages({ attachments, onRemove }: { attachments: ChatAttachment[]; onRemove?: (path: string) => void }) {
+export function ChatImages({ attachments, onRemove }: { attachments: ChatAttachment[]; onRemove?: ((path: string) => void) | undefined }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState<string[]>([]);
   const [selected, setSelected] = useState<ChatAttachment | null>(null);
