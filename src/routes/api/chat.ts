@@ -436,9 +436,10 @@ export const Route = createFileRoute("/api/chat")({
                     else if (action && "url" in action && action.url) addSource(action.url);
                   }
                   if (event.type === "response.output_text.annotation.added" && event.annotation?.type === "url_citation") addSource(event.annotation.url, event.annotation.title);
-                  if (event.type === "error") throw new Error("message" in event ? event.message : event.error.message);
-                  if (event.type === "response.failed" || event.type === "response.incomplete") {
-                    throw new Error(event.response.error?.message ?? "The response did not complete.");
+                  const loose = event as unknown as { type: string; message?: string; error?: { message?: string }; response?: { error?: { message?: string } } };
+                  if (loose.type === "error") throw new Error(loose.message ?? loose.error?.message ?? "Stream error");
+                  if (loose.type === "response.failed" || loose.type === "response.incomplete") {
+                    throw new Error(loose.response?.error?.message ?? "The response did not complete.");
                   }
                 }
               } catch (err) {
