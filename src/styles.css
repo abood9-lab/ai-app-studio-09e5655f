@@ -628,3 +628,8 @@
   from { background-position: 100% 0; }
   to { background-position: -100% 0; }
 }
+
+.daily-usage { appearance: none; background: var(--secondary); }
+.daily-usage::-webkit-progress-bar { background: var(--secondary); border-radius: 999px; }
+.daily-usage::-webkit-progress-value { background: var(--chart-3); border-radius: 999px; }
+.daily-usage::-moz-progress-bar { background: var(--chart-3); border-radius: 999px; }

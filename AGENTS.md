@@ -42,3 +42,8 @@ use the editor.
 ## AI identity
 - `SITE_IDENTITY` in `src/routes/api/chat.ts` is prepended to every system prompt and describes the platform, its owner and company; update it when features change. Why: the AI must answer accurately about the site.
 - Switching away from Multi-Agent mode stops a running team and closes the agent view. Why: the user must never be stuck in Multi-Agent.
+
+## Chat presentation
+- Keep history organization, signed image previews, research activity and billing usage in focused chat components; why: the workspace orchestration stays separate from presentation.
+- Persist attachment storage paths, never signed URLs, and decode NDJSON research events separately from response text; why: private images survive reloads and metadata never leaks into generated code.
+- Display the server's daily request allowance, not invented token counts; why: usage must match enforced billing limits.

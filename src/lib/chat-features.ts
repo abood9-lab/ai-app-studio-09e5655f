@@ -46,3 +46,24 @@ export function chatStreamDecoder(onEvent: (event: ChatStreamEvent) => void) {
     for (const line of lines) if (line.trim()) onEvent(JSON.parse(line) as ChatStreamEvent);
   };
 }
+export const HISTORY_GROUPS = ["Today", "Previous 7 days", "Older"] as const;
+export function historyGroup(updatedAt: string, now: Date): (typeof HISTORY_GROUPS)[number] {
+  const start = new Date(now); start.setHours(0, 0, 0, 0);
+  const previous = new Date(start); previous.setDate(previous.getDate() - 7);
+  const timestamp = new Date(updatedAt).getTime();
+  return timestamp >= start.getTime() ? "Today" : timestamp >= previous.getTime() ? "Previous 7 days" : "Older";
+}
+/** Preserve images even when adjacent user turns are combined. */
+export function toApiMessages(history: Array<{ role: "user" | "assistant"; content: string; attachments?: ChatAttachment[] }>) {
+  const merged: Array<{ role: "user" | "assistant"; content: string; attachments?: ChatAttachment[] }> = [];
+  for (const message of history) {
+    if (!message.content.trim() && !message.attachments?.length) continue;
+    const content = message.content.trim() ? message.content.slice(0, 60000) : "Please inspect the attached images.";
+    const last = merged.at(-1);
+    if (last?.role === message.role && (last.attachments?.length ?? 0) + (message.attachments?.length ?? 0) <= IMAGE_LIMIT) {
+      last.content = `${last.content}\n\n${content}`.slice(0, 60000);
+      if (message.attachments?.length) last.attachments = [...(last.attachments ?? []), ...message.attachments];
+    } else merged.push({ role: message.role, content, ...(message.attachments?.length ? { attachments: message.attachments } : {}) });
+  }
+  return merged.slice(-60);
+}

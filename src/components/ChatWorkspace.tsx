@@ -13,7 +13,7 @@ import {
   Boxes,
   Moon,
   PanelRightOpen,
-  Pencil,
+  ImagePlus,
   Plus,
   Search,
   SendHorizontal,
@@ -22,7 +22,6 @@ import {
   Sparkles,
   Square,
   Sun,
-  Trash2,
   User as UserIcon,
   Users,
 } from "lucide-react";
@@ -49,7 +48,7 @@ import type {
   ProviderId,
   WorkspaceFile,
 } from "@/lib/types";
-import { inferAppPlatform, PLATFORM_IDEAS, type AppPlatform } from "@/lib/app-platforms";
+import { inferAppPlatform, type AppPlatform } from "@/lib/app-platforms";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ModelSelector } from "@/components/ModelSelector";
 import { ModeSelector } from "@/components/ModeSelector";
@@ -95,6 +94,11 @@ import {
   type AgentCommandResult,
 } from "@/lib/agent";
 
+import { ChatHistory } from "@/components/chat/ChatHistory";
+import { ChatImages } from "@/components/chat/ChatImages";
+import { DailyUsage } from "@/components/chat/DailyUsage";
+import { chatStreamDecoder, imageError, IMAGE_LIMIT, IMAGE_TYPES, toApiMessages, type ChatAttachment, type SearchActivity, type WebSource } from "@/lib/chat-features";
+
 type FileMap = Record<string, WorkspaceFile>;
 
 interface ChatWorkspaceProps {
@@ -131,31 +135,9 @@ function chatTile(id: string) {
   return CHAT_TILES[hash % CHAT_TILES.length] ?? CHAT_TILES[0];
 }
 
-const DAY_MS = 86_400_000;
-const HISTORY_GROUPS = ["Today", "Previous 7 days", "Older"] as const;
-
-function historyGroup(updatedAt: string, now: number): (typeof HISTORY_GROUPS)[number] {
-  const age = now - new Date(updatedAt).getTime();
-  if (age < DAY_MS) return "Today";
-  return age < 7 * DAY_MS ? "Previous 7 days" : "Older";
-}
-
 const newId = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const snapshotOf = (name: string, files: FileMap) => JSON.stringify({ name, files });
-
-/** Providers reject two messages in a row from the same role, so merge them. */
-function toApiMessages(history: ChatMessage[]) {
-  const merged: Array<{ role: "user" | "assistant"; content: string }> = [];
-  for (const message of history) {
-    if (!message.content.trim()) continue;
-    const last = merged.at(-1);
-    if (last && last.role === message.role)
-      last.content = `${last.content}\n\n${message.content}`.slice(0, 60000);
-    else merged.push({ role: message.role, content: message.content.slice(0, 60000) });
-  }
-  return merged;
-}
 
 function parseQuestions(text: string): PlanningQuestion[] | null {
   const start = text.indexOf("{");
@@ -212,6 +194,11 @@ export function ChatWorkspace({
   const [activeChatId, setActiveChatId] = useState(chatId && chatId !== "new" ? chatId : "");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadLock = useRef(false);
   const [provider, setProvider] = useState<ProviderId>(initialProvider);
   const [model, setModel] = useState(initialModel);
   const [mode, setMode] = useState<ExecutionMode>(initialMode);
@@ -289,7 +276,7 @@ export function ChatWorkspace({
         : null,
     [projectId, cloud, cloudVersion],
   );
-  const busy = streaming || planning !== null;
+  const busy = streaming || planning !== null || uploading;
 
   useEffect(() => {
     setTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
@@ -305,6 +292,7 @@ export function ChatWorkspace({
 
   const resetWorkspace = useCallback(() => {
     setMessages([]);
+    setAttachments([]);
     setFiles({});
     setLive(null);
     setProjectId("");
@@ -319,7 +307,7 @@ export function ChatWorkspace({
     if (!user) return;
     const { data, error } = await supabase
       .from("chats")
-      .select("id, url_id, description, provider, model, messages, created_at, updated_at")
+      .select("id, url_id, description, provider, model, messages, created_at, updated_at, pinned, folder")
       .order("updated_at", { ascending: false })
       .limit(50);
     if (!error && data) {
@@ -586,12 +574,15 @@ export function ChatWorkspace({
       const controller = new AbortController();
       abortRef.current = controller;
       let accumulated = "";
+      let search: SearchActivity | undefined;
+      let sources: WebSource[] = [];
+      const assistantMessage = (): ChatMessage => ({ id: assistantId, role: "assistant", content: accumulated, kind, ...(search ? { search } : {}), ...(sources.length ? { sources } : {}) });
       let frame = 0;
       let committed = 0;
       let opened = false;
       const lastHistory = (): ChatMessage[] =>
         accumulated
-          ? [...turnHistory, { id: assistantId, role: "assistant", content: accumulated, kind }]
+          ? [...turnHistory, assistantMessage()]
           : turnHistory;
 
       const flush = () => {
@@ -599,7 +590,7 @@ export function ChatWorkspace({
         const snapshot = accumulated;
         setMessages((previous) =>
           previous.map((message) =>
-            message.id === assistantId ? { ...message, content: snapshot } : message,
+            message.id === assistantId ? { ...assistantMessage(), content: snapshot } : message,
           ),
         );
         if (!writesFiles(kind)) return;
@@ -628,7 +619,7 @@ export function ChatWorkspace({
         if (frame) cancelAnimationFrame(frame);
         frame = 0;
         const finalMessages: ChatMessage[] = accumulated
-          ? [...turnHistory, { id: assistantId, role: "assistant", content: accumulated, kind }]
+          ? [...turnHistory, assistantMessage()]
           : turnHistory;
         setMessages(finalMessages);
         setLive(null);
@@ -704,12 +695,23 @@ export function ChatWorkspace({
         }
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        const structured = response.headers.get("Content-Type")?.includes("application/x-ndjson");
+        const decodeEvents = chatStreamDecoder((event) => {
+          if (event.type === "text") accumulated += event.text;
+          else if (event.type === "search") search = { ...event.activity, queries: [...new Set([...(search?.queries ?? []), ...event.activity.queries])] };
+          else if (event.type === "sources") sources = event.sources;
+          else throw new Error(event.message);
+        });
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          accumulated += decoder.decode(value, { stream: true });
+          const chunk = decoder.decode(value, { stream: true });
+          if (structured) decodeEvents(chunk); else accumulated += chunk;
           if (!frame) frame = requestAnimationFrame(flush);
         }
+        const tail = decoder.decode();
+        if (structured) decodeEvents(tail, true); else accumulated += tail;
+        if (search) search = { ...search, status: "completed" };
         await finish(false);
         return { text: accumulated, aborted: false, history: lastHistory() };
       } catch (error) {
@@ -1069,16 +1071,19 @@ export function ChatWorkspace({
 
   const sendMessage = useCallback(
     async (textOverride?: string, modeOverride?: ExecutionMode) => {
-      const text = (textOverride ?? input).trim();
-      if (!text || streaming || planning || !session?.access_token) return;
+      const chosen = textOverride === undefined ? attachments : [];
+      const text = (textOverride ?? input).trim() || (chosen.length ? "Please inspect the attached images." : "");
+      if (!text || streaming || uploading || planning || !session?.access_token) return;
       const turnMode = modeOverride ?? mode;
       const currentId = ensureChatId();
       const turnHistory: ChatMessage[] = [
         ...messages,
-        { id: newId("u"), role: "user", content: text },
+        { id: newId("u"), role: "user", content: text, ...(chosen.length ? { attachments: chosen } : {}) },
       ];
       setMessages(turnHistory);
       setInput("");
+      setAttachments([]);
+      try { await persistChat(currentId, turnHistory); } catch (error) { setInput(text); setAttachments(chosen); toast.error(error instanceof Error ? error.message : "Could not save conversation"); return; }
       if (turnMode === "plan") await discover(currentId, turnHistory, text);
       else if (turnMode === "swarm") {
         setSwarmRunning(true);
@@ -1091,6 +1096,9 @@ export function ChatWorkspace({
     },
     [
       input,
+      attachments,
+      uploading,
+      persistChat,
       streaming,
       planning,
       session,
@@ -1229,6 +1237,46 @@ export function ChatWorkspace({
       );
   };
 
+  const addImages = async (incoming: File[]) => {
+    if (!user || busy || uploadLock.current) return;
+    const room = IMAGE_LIMIT - attachments.length;
+    if (incoming.length > room) { toast.error(`Attach up to ${IMAGE_LIMIT} images per message.`); return; }
+    const invalid = incoming.map(imageError).find(Boolean);
+    if (invalid) { toast.error(invalid); return; }
+    uploadLock.current = true; setUploading(true);
+    const uploaded: ChatAttachment[] = [];
+    try {
+      for (const file of incoming) {
+        const extension = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1] ?? "png";
+        const path = `${user.id}/${crypto.randomUUID()}.${extension}`;
+        const { error } = await supabase.storage.from("chat-images").upload(path, file, { contentType: file.type, upsert: false });
+        if (error) throw error;
+        uploaded.push({ path, name: file.name.slice(0, 200) });
+      }
+      setAttachments((previous) => [...previous, ...uploaded]);
+    } catch (error) {
+      if (uploaded.length) await supabase.storage.from("chat-images").remove(uploaded.map((image) => image.path));
+      toast.error(error instanceof Error ? error.message : "Image upload failed");
+    } finally { uploadLock.current = false; setUploading(false); }
+  };
+  const removeImage = (path: string) => {
+    setAttachments((previous) => previous.filter((image) => image.path !== path));
+    void supabase.storage.from("chat-images").remove([path]);
+  };
+  const organizeChat = async (item: ChatSession, action: "pin" | "folder" | "remove") => {
+    let patch: { pinned?: boolean; folder?: string | null };
+    if (action === "pin") patch = { pinned: !item.pinned };
+    else if (action === "remove") patch = { folder: null };
+    else {
+      const folder = await promptDialog({ title: "Move to project folder", label: "Folder name", defaultValue: item.folder ?? "", confirmLabel: "Move" });
+      if (!folder?.trim()) return;
+      patch = { folder: folder.trim().slice(0, 80) };
+    }
+    const { error } = await supabase.from("chats").update(patch).eq("id", item.id);
+    if (error) toast.error(error.message);
+    else setHistory((previous) => previous.map((chat) => chat.id === item.id ? { ...chat, ...patch } : chat));
+  };
+
   if (authLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
@@ -1244,7 +1292,6 @@ export function ChatWorkspace({
   const visibleHistory = history.filter((item) =>
     item.description.toLowerCase().includes(historySearch.toLowerCase()),
   );
-  const now = Date.now();
   const activeChat = history.find((item) => item.id === activeChatId);
   const title =
     fileCount > 0 && projectName !== DEFAULT_PROJECT_NAME
@@ -1275,6 +1322,7 @@ export function ChatWorkspace({
           <Link to="/" aria-label="Whiterchat home">
             <BrandLogo />
           </Link>
+          <span className="ml-auto mr-2 text-xs font-semibold text-muted-foreground">Chat</span>
           <button
             type="button"
             aria-label="Search conversations"
@@ -1286,14 +1334,7 @@ export function ChatWorkspace({
             <Search className="size-4" />
           </button>
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={startNewChat}
-          className="mx-1 flex items-center gap-2.5 rounded-xl border border-border bg-card/60 px-3 py-2.5 text-[13px] font-medium transition-colors hover:border-primary/50 hover:bg-card disabled:pointer-events-none disabled:opacity-50"
-        >
-          <Plus className="size-4 text-muted-foreground" /> New chat
-        </button>
+        <Button variant="outline" disabled={busy} onClick={startNewChat} className="mx-1 h-10 justify-start gap-2.5 rounded-full border-border bg-card/60 px-4 text-[13px] font-medium"><Plus className="size-4" />New chat</Button>
         {(searchOpen || historySearch !== "") && (
           <label className="mx-1 mt-2 flex items-center gap-2 rounded-xl border border-border bg-card/60 px-3 py-2">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
@@ -1315,73 +1356,10 @@ export function ChatWorkspace({
           ) : visibleHistory.length === 0 ? (
             <p className="px-2 py-4 text-xs text-muted-foreground">No conversations match.</p>
           ) : (
-            HISTORY_GROUPS.map((group) => {
-              const items = visibleHistory.filter(
-                (item) => historyGroup(item.updated_at, now) === group,
-              );
-              if (!items.length) return null;
-              return (
-                <section key={group} className="mb-3">
-                  <h2 className="px-2 pb-1.5 pt-1 text-[11px] font-medium text-muted-foreground">
-                    {group}
-                  </h2>
-                  <ul className="space-y-0.5">
-                    {items.map((item) => {
-                      const tile = chatTile(item.id);
-                      return (
-                        <li
-                          key={item.id}
-                          className={`group flex items-center gap-2.5 rounded-xl pl-2 pr-1 text-[13px] transition-colors ${
-                            activeChatId === item.id
-                              ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                              : "text-sidebar-foreground hover:bg-sidebar-accent/60"
-                          }`}
-                        >
-                          <span
-                            className={`flex size-6 shrink-0 items-center justify-center rounded-md ${tile.tone}`}
-                          >
-                            <tile.Icon className="size-3.5" />
-                          </span>
-                          <Link
-                            to="/chat/$id"
-                            params={{ id: item.id }}
-                            dir="auto"
-                            className="min-w-0 flex-1 truncate py-2"
-                            onClick={(event) => {
-                              if (busy) event.preventDefault();
-                              else setSidebarOpen(false);
-                            }}
-                          >
-                            {item.description || "Untitled chat"}
-                          </Link>
-                          <button
-                            type="button"
-                            aria-label="Rename conversation"
-                            title="Rename"
-                            disabled={busy}
-                            onClick={() => void renameChat(item)}
-                            className="rounded p-1 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
-                          >
-                            <Pencil className="size-3" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Delete conversation"
-                            title="Delete"
-                            onClick={() => void handleDeleteChat(item.id)}
-                            className="rounded p-1 text-muted-foreground transition-opacity hover:text-destructive focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
-                          >
-                            <Trash2 className="size-3" />
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              );
-            })
+            <ChatHistory items={visibleHistory} activeId={activeChatId} busy={busy} onOpen={() => setSidebarOpen(false)} onRename={(item) => void renameChat(item)} onDelete={(id) => void handleDeleteChat(id)} onOrganize={(item, action) => void organizeChat(item, action)} />
           )}
         </nav>
+        <DailyUsage refreshKey={streaming} />
         <div className="mx-1 shrink-0 space-y-0.5 rounded-xl border border-border bg-card/60 p-1.5">
           <Link to="/explore" search={{ q: "" }} className={sidebarLink}>
             <Users className="size-4 text-primary" /> Explore community
@@ -1493,18 +1471,7 @@ export function ChatWorkspace({
                     Choose a platform and describe your app. Get downloadable source code, automated
                     checks and fixes in Daytona. Switch to Plan to answer a few questions first.
                   </p>
-                  <div className="mx-auto mt-8 grid max-w-2xl gap-2 text-left sm:grid-cols-2">
-                    {PLATFORM_IDEAS[appPlatform].map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        onClick={() => setInput(suggestion)}
-                        className="rounded-xl border border-border bg-card px-4 py-3 text-xs leading-relaxed text-muted-foreground transition-all hover:border-primary/50 hover:text-foreground hover:shadow-glow"
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
-                  </div>
+
                 </div>
               ) : (
                 messages.map((message) => (
@@ -1561,14 +1528,22 @@ export function ChatWorkspace({
                   event.preventDefault();
                   void sendMessage();
                 }}
+                onDragOver={(event) => { event.preventDefault(); if (!busy) setDragging(true); }}
+                onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
+                onDrop={(event) => { event.preventDefault(); setDragging(false); void addImages(Array.from(event.dataTransfer.files)); }}
                 className={`prompt-shell relative rounded-2xl px-2 pb-1.5 pt-2 ${planning ? "z-50" : ""}`}
               >
+                <input ref={fileInputRef} type="file" accept={IMAGE_TYPES.join(",")} multiple className="hidden" aria-label="Attach images" onChange={(event) => { void addImages(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+                {dragging && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-background/90 text-sm text-primary"><ImagePlus className="mr-2 size-5" />Drop images</div>}
+                {attachments.length > 0 && <div className="px-2 pb-2"><ChatImages attachments={attachments} onRemove={uploading ? undefined : removeImage} /></div>}
+                {uploading && <div role="status" className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" />Uploading images…</div>}
                 <textarea
                   rows={1}
                   dir="auto"
                   value={input}
                   disabled={planning !== null}
                   onChange={(event) => setInput(event.target.value)}
+                  onPaste={(event) => { const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (images.length) { event.preventDefault(); void addImages(images); } }}
                   onKeyDown={(event) => {
                     if (
                       event.key === "Enter" &&
@@ -1591,7 +1566,8 @@ export function ChatWorkspace({
                   className="field-sizing-content max-h-56 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
                 />
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                  <div className="flex min-w-0 items-center gap-0.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-0.5">
+                    <Button variant="ghost" size="icon" className="prompt-icon shrink-0" disabled={busy || attachments.length >= IMAGE_LIMIT} title="Attach images" aria-label="Attach images" onClick={() => fileInputRef.current?.click()}><ImagePlus className="size-4" /></Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button
@@ -1703,7 +1679,7 @@ export function ChatWorkspace({
                         type="submit"
                         aria-label="Send"
                         title="Send"
-                        disabled={!input.trim() || planning !== null}
+                        disabled={(!input.trim() && !attachments.length) || busy}
                         className="prompt-icon enabled:text-primary"
                       >
                         <SendHorizontal className="size-4" />

@@ -1,3 +1,5 @@
+import { ChatImages } from "@/components/chat/ChatImages";
+import { ResearchActivity } from "@/components/chat/ResearchActivity";
 import { queueTerminalCommands } from "@/lib/terminal-queue";
 import { memo, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
@@ -82,12 +84,15 @@ function ChatMessageItemBase({
   if (!parsed) {
     return (
       <div className="flex justify-end">
+        <div className="max-w-[85%] space-y-2">
+        {message.attachments?.length ? <ChatImages attachments={message.attachments} /> : null}
         <p
           dir="auto"
-          className="max-w-[85%] whitespace-pre-wrap rounded-2xl border border-primary/30 bg-primary/15 px-4 py-2 text-sm leading-relaxed text-foreground"
+          className="whitespace-pre-wrap rounded-2xl border border-primary/30 bg-primary/15 px-4 py-2 text-sm leading-relaxed text-foreground"
         >
           {message.content}
         </p>
+        </div>
       </div>
     );
   }
@@ -130,7 +135,8 @@ function ChatMessageItemBase({
           </div>
           {active && <Loader2 className="size-4 animate-spin text-primary" />}
         </header>
-        <div className="px-5 py-5">
+        <div className="space-y-3 px-5 py-5">
+          <ResearchActivity search={message.search} sources={message.sources} active={active} />
           {body ?? (
             <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" /> Thinking through your answers…
@@ -162,7 +168,8 @@ function ChatMessageItemBase({
 
   return (
     <div className="group space-y-3">
-      {thinking && (
+      <ResearchActivity search={message.search} sources={message.sources} active={active} />
+      {thinking && !message.search && (
         <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin text-primary" /> Reading your request…
         </span>
